@@ -121,6 +121,41 @@ jobs:
           echo "::error::AssetRipper gagal start"
           exit 1
 
+      - name: Configure AssetRipper recovery settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Configure before loading the APK; AssetRipper locks settings after import.
+          curl -fsS -X POST \
+            --data-urlencode "BundledAssetsExportMode=GroupByBundleName" \
+            --data-urlencode "ScriptContentLevel=Level2" \
+            --data-urlencode "ScriptExportMode=Hybrid" \
+            --data-urlencode "SpriteExportMode=Yaml" \
+            --data-urlencode "ExportUnreadableAssets=on" \
+            --data-urlencode "ScriptTypesFullyQualified=on" \
+            --data-urlencode "PreferOriginalTextureExtension=on" \
+            --data-urlencode "EnableStaticMeshSeparation=on" \
+            --data-urlencode "SaveSettingsToDisk=on" \
+            http://127.0.0.1:18089/Settings/Update -o /dev/null
+          curl -fsS http://127.0.0.1:18089/Settings/Edit -o ar/settings-verified.html
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          html = Path("ar/settings-verified.html").read_text(errors="replace")
+          checks = {
+              "BundledAssetsExportMode": r'<option value="GroupByBundleName"[^>]*selected',
+              "ScriptContentLevel": r'<option value="Level2"[^>]*selected',
+              "ScriptExportMode": r'<option value="Hybrid"[^>]*selected',
+              "SpriteExportMode": r'<option value="Yaml"[^>]*selected',
+              "ExportUnreadableAssets": r'<input[^>]*name="ExportUnreadableAssets"[^>]*checked',
+          }
+          for name, pattern in checks.items():
+              if not re.search(pattern, html, re.I):
+                  raise SystemExit(f"AssetRipper setting verification failed: {name}")
+              print(f"ASSET_RIPPER_SETTING_OK={name}")
+          PY
+          echo "AssetRipper settings configured and verified before APK import."
+
       - name: Rip and export Unity project
         shell: bash
         run: |
