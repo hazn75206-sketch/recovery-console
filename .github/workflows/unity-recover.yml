@@ -1,15 +1,15 @@
-name: Unity Recover (AssetRipper saja)
+name: Unity Recover (AssetRipper)
 
 on:
   workflow_dispatch:
     inputs:
       apk_base:
-        description: "Nama file game (tanpa .part). Mode link: nama hasil download."
-        default: "game.apk"
+        description: "Nama file APK/XAPK"
+        default: "ff22lan-single-armeabi-v7a.apk"
         required: false
         type: string
       game_url:
-        description: "Link download langsung (opsional). Kalau diisi, runner download sendiri."
+        description: "Link download langsung (opsional)"
         required: false
         type: string
       inbox_branch:
@@ -22,6 +22,10 @@ on:
         default: "unity-recover"
         required: false
         type: string
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/unity-recover.yml"
 
 permissions:
   contents: write
@@ -30,120 +34,141 @@ jobs:
   recover:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
-    name: Rip Unity (${{ inputs.apk_base }})
+    name: Unity AssetRipper Recovery
+    env:
+      GAME_FILE: ${{ inputs.apk_base || 'ff22lan-single-armeabi-v7a.apk' }}
+      GAME_URL: ${{ inputs.game_url || 'https://download2389.mediafire.com/2t47kqlji9ygui7-VAfs5S8Cg3nI6nI_-Nz90BlcLB_L4j912agK2mA03VWc3Ek11_sIRmuFdQ-15sv5mD6kMiSEplBKE6jF6wPcKWkF5BnuGO89zOAy3yXq1JiU-OJoWawZTCFVV3cBqvRr-d5TjSyhdPBT35xOAqMzorxQDnk5/bcl2w8oh7oxl3b6/ff22lan-single-armeabi-v7a.apk' }}
+      RESULT_TAG: ${{ inputs.result_tag || 'unity-recover' }}
     steps:
-      - name: Checkout repo (untuk akses git saat release)
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
           path: main
 
-      - name: Ambil pecahan game dari inbox
-        if: inputs.game_url == ''
+      - name: Download APK
+        if: env.GAME_URL != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GAME_URL" == https://* || "$GAME_URL" == http://* ]] || { echo "::error::URL harus http(s)"; exit 1; }
+          curl -fL --retry 3 --retry-all-errors --connect-timeout 30 --max-time 3600 -o "$GAME_FILE" "$GAME_URL"
+          ls -lh "$GAME_FILE"
+
+      - name: Restore from inbox
+        if: env.GAME_URL == ''
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.inbox_branch }}
+          ref: ${{ inputs.inbox_branch || 'unity-inbox' }}
           path: inbox
           fetch-depth: 1
 
-      - name: Download dari link (mode tanpa upload)
-        if: inputs.game_url != ''
+      - name: Validate APK and identify engine
         shell: bash
         run: |
-          set -e
-          URL='${{ inputs.game_url }}'
-          GAME='${{ inputs.apk_base }}'
-          if [[ "$URL" != https://* && "$URL" != http://* ]]; then
-            echo "URL harus diawali http(s) dan langsung ke file."
+          set -euo pipefail
+          if [[ ! -f "$GAME_FILE" ]]; then
+            echo "::error::APK tidak ditemukan: $GAME_FILE"
             exit 1
           fi
-          [ -n "$GAME" ] || (echo "apk_base wajib diisi untuk mode link."; exit 1)
-          echo "Download langsung dari URL..."
-          curl -L --fail --retry 2 --max-time 3600 -o "$GAME" "$URL"
-          ls -lh "$GAME"
-
-      - name: Sambung pecahan + validasi
-        if: inputs.game_url == ''
-        shell: bash
-        run: |
-          set -e
-          GAME='${{ inputs.apk_base }}'
-          PARTS=(inbox/"$GAME".part*)
-          if [ ! -e "${PARTS[0]}" ]; then
-            echo "BELUM ADA: pecahan $GAME.part* tidak ada di branch ${{ inputs.inbox_branch }}."
-            exit 1
-          fi
-          cat inbox/"$GAME".part* > "$GAME"
-          ls -lh "$GAME"
-          python3 -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); n=z.namelist(); print('entries=%d bad=%s' % (len(n), z.testzip())); assert len(n) > 10 and z.testzip() is None" "$GAME"
-
-      - name: Validasi file link + ekstrak XAPK
-        if: inputs.game_url != ''
-        shell: bash
-        run: |
-          set -e
-          GAME='${{ inputs.apk_base }}'
-          ls -lh "$GAME"
-          python3 -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); n=z.namelist(); print('entries=%d bad=%s' % (len(n), z.testzip())); assert len(n) > 0 and z.testzip() is None" "$GAME"
+          python3 - "$GAME_FILE" <<'PY'
+          import sys, zipfile
+          p = sys.argv[1]
+          with zipfile.ZipFile(p) as z:
+              names = z.namelist()
+              bad = z.testzip()
+          if bad:
+              raise SystemExit(f"APK ZIP rusak pada entry: {bad}")
+          lower = [n.lower() for n in names]
+          has_unity = any(n.endswith("/libunity.so") for n in lower)
+          has_data = any(n.startswith("assets/bin/data/") for n in lower)
+          has_il2cpp = any(n.endswith("/libil2cpp.so") for n in lower)
+          has_unity_meta = any(n.endswith("/globalgamemanagers") or n.endswith("/globalgamemanagers.assets") for n in lower)
+          has_godot = any("libgodot" in n for n in lower) or any(n.endswith(".pck") for n in lower)
+          print(f"APK entries: {len(names)}")
+          print(f"Unity libunity.so: {has_unity}")
+          print(f"Unity data directory: {has_data}")
+          print(f"Unity IL2CPP: {has_il2cpp}")
+          print(f"Unity globalgamemanagers: {has_unity_meta}")
+          print(f"Possible Godot markers: {has_godot}")
+          if not has_unity or not (has_data or has_il2cpp or has_unity_meta):
+              raise SystemExit("Engine check failed: marker Unity tidak lengkap. AssetRipper tidak dijalankan; periksa apakah file benar-benar APK Unity.")
+          print("ENGINE_CONFIRMED=UNITY")
+          PY
 
       - name: Setup .NET 8
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
 
-      - name: Rip + export UnityProject
+      - name: Start AssetRipper
         shell: bash
         run: |
-          set -e
-          mkdir -p ar && cd ar
-          curl -sSL -m 600 https://github.com/AssetRipper/AssetRipper/releases/download/2.0.0/AssetRipper_linux_x64.tar.xz -o ar.tar.xz
-          tar -xf ar.tar.xz
-          chmod +x AssetRipper.GUI.Free
-          (nohup ./AssetRipper.GUI.Free --headless --port 18089 > ar-web.log 2>&1 &)
-          for i in $(seq 1 60); do
-            if curl -s -o /dev/null http://127.0.0.1:18089/; then break; fi
+          set -euo pipefail
+          mkdir -p ar
+          curl -fL --retry 3 --max-time 600 https://github.com/AssetRipper/AssetRipper/releases/download/2.0.0/AssetRipper_linux_x64.tar.xz -o ar/ar.tar.xz
+          tar -xf ar/ar.tar.xz -C ar
+          chmod +x ar/AssetRipper.GUI.Free
+          cd ar
+          nohup ./AssetRipper.GUI.Free --headless --port 18089 > ar-web.log 2>&1 &
+          for i in $(seq 1 90); do
+            if curl -fsS -o /dev/null http://127.0.0.1:18089/; then
+              echo "AssetRipper HTTP ready"
+              exit 0
+            fi
             sleep 5
           done
-          if ! curl -s -o /dev/null http://127.0.0.1:18089/; then
-            echo "AssetRipper gagal start. Log:"
-            cat ar-web.log || true
-            exit 1
-          fi
-          GAME='${{ inputs.apk_base }}'
-          SRC="$GITHUB_WORKSPACE/$GAME"
-          if [[ "$GAME" == *.xapk ]]; then
-            python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall('xapk_in')" "$SRC"
-            SRC=$(python3 -c "import os; fs=[os.path.join('xapk_in',f) for f in os.listdir('xapk_in') if f.endswith('.apk')]; print(max(fs, key=os.path.getsize))")
-            SRC="$GITHUB_WORKSPACE/ar/$SRC"
-          fi
-          echo "Rip: $SRC"
-          curl -sS -m 1800 -X POST --data-urlencode "Path=$SRC" http://127.0.0.1:18089/LoadFile -o /dev/null
-          echo "Load terkirim, tunggu processing..."
+          cat ar-web.log || true
+          echo "::error::AssetRipper gagal start"
+          exit 1
+
+      - name: Rip and export Unity project
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="$GITHUB_WORKSPACE/$GAME_FILE"
+          curl -fsS -m 1800 -X POST --data-urlencode "Path=$SRC" http://127.0.0.1:18089/LoadFile -o /dev/null
+          echo "APK dikirim ke AssetRipper; menunggu pemrosesan..."
+          READY=0
           for i in $(seq 1 120); do
-            grep -q "Finished processing assets" ar-web.log && break
+            if grep -q "Finished processing assets" ar/ar-web.log; then READY=1; break; fi
+            if ! kill -0 "$(pgrep -f 'AssetRipper.GUI.Free' | head -n1)" 2>/dev/null; then
+              cat ar/ar-web.log || true
+              echo "::error::AssetRipper berhenti saat memproses APK"
+              exit 1
+            fi
             sleep 30
           done
-          grep -q "Finished processing assets" ar-web.log
-          grep -a -o "Decompiled scripts:[ ]*[0-9]*" ar-web.log | tail -n 1 || true
-          grep -a -o "Extracted [0-9]* files[^!]*" ar-web.log | tail -n 1 || true
-          mkdir -p "$GITHUB_WORKSPACE/unity_out"
-          curl -sS -m 3600 -X POST --data-urlencode "Path=$GITHUB_WORKSPACE/unity_out" http://127.0.0.1:18089/Export/UnityProject -o /dev/null
-          ls "$GITHUB_WORKSPACE/unity_out"
+          if [ "$READY" -ne 1 ]; then
+            cat ar/ar-web.log || true
+            echo "::error::Timeout saat memproses asset Unity"
+            exit 1
+          fi
+          mkdir -p unity_out
+          curl -fsS -m 3600 -X POST --data-urlencode "Path=$GITHUB_WORKSPACE/unity_out" http://127.0.0.1:18089/Export/UnityProject -o /dev/null
+          test -d unity_out
+          FILES=$(find unity_out -type f | wc -l)
+          echo "Exported files: $FILES"
+          test "$FILES" -gt 0
+          if ! find unity_out -type d \( -name Assets -o -name ProjectSettings \) | grep -q .; then
+            echo "::error::Export tidak terlihat seperti struktur UnityProject (Assets/ProjectSettings tidak ditemukan)"
+            find unity_out -maxdepth 3 -print | head -80
+            exit 1
+          fi
+          cat ar/ar-web.log
 
-      - name: Bungkus + Release
+      - name: Package and publish release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -e
-          TAG='${{ inputs.result_tag }}'
-          BASE='${{ inputs.apk_base }}'
-          BASE="${BASE%.*}"
-          tar -czf "$BASE-unity.tar.gz" unity_out
-          ls -lh "$BASE-unity.tar.gz"
-          cp "$BASE-unity.tar.gz" main/
+          set -euo pipefail
+          BASE="${GAME_FILE%.*}"
+          ARCHIVE="$BASE-unity-project.tar.gz"
+          tar -czf "$ARCHIVE" unity_out ar/ar-web.log
+          ls -lh "$ARCHIVE"
           cd main
-          gh release delete "$TAG" -y --cleanup-tag 2>/dev/null || true
-          git push origin ":refs/tags/$TAG" 2>/dev/null || true
-          gh release create "$TAG" --title "Unity recover $TAG" --notes "Hasil rip Unity (AssetRipper). Buka di Unity Editor."
-          gh release upload "$TAG" "$BASE-unity.tar.gz"
-          echo "RELEASE_OK https://github.com/${{ github.repository }}/releases/tag/$TAG"
+          if ! gh release view "$RESULT_TAG" >/dev/null 2>&1; then
+            gh release create "$RESULT_TAG" --title "Unity recovery - $BASE" --notes "Project hasil ekstraksi AssetRipper. Validasi engine Unity dan struktur export telah dilewati."
+          fi
+          gh release upload "$RESULT_TAG" "../$ARCHIVE" --clobber
+          echo "RELEASE_OK https://github.com/${{ github.repository }}/releases/tag/$RESULT_TAG"
