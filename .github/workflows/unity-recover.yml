@@ -37,7 +37,7 @@ jobs:
     name: Unity AssetRipper Recovery
     env:
       GAME_FILE: ${{ inputs.apk_base || 'ff22lan-single-armeabi-v7a.apk' }}
-      GAME_URL: ${{ inputs.game_url || 'https://download2389.mediafire.com/2t47kqlji9ygui7-VAfs5S8Cg3nI6nI_-Nz90BlcLB_L4j912agK2mA03VWc3Ek11_sIRmuFdQ-15sv5mD6kMiSEplBKE6jF6wPcKWkF5BnuGO89zOAy3yXq1JiU-OJoWawZTCFVV3cBqvRr-d5TjSyhdPBT35xOAqMzorxQDnk5/bcl2w8oh7oxl3b6/ff22lan-single-armeabi-v7a.apk' }}
+      GAME_URL: ${{ inputs.game_url || 'https://download2389.mediafire.com/7xz5m7zckihgB4exI4rTAFwWE0znlzy2QemrdNu59Xxzrwea3bDUP9DEkjXsEGXKTzqABTgtUzDFUOtf9yz5CdMsgpnQR13ZafqKSnepLoPProy-D7_nbhNYtNSiNbKsRu695jiKBh1NY0QkxBWnLp535J4zdk1ZB1qFfBIooJhxAg/bcl2w8oh7oxl3b6/ff22lan-single-armeabi-v7a.apk' }}
       RESULT_TAG: ${{ inputs.result_tag || 'unity-recover' }}
     steps:
       - name: Checkout repository
