@@ -22,10 +22,6 @@ on:
         default: "unity-recover"
         required: false
         type: string
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/unity-recover.yml"
 
 permissions:
   contents: write
@@ -163,21 +159,63 @@ jobs:
           SRC="$GITHUB_WORKSPACE/$GAME_FILE"
           rm -f ar/loadfile.done ar/load-response.txt
           (
-            curl -sS -m 3600 -X POST --data-urlencode "Path=$SRC" http://127.0.0.1:18089/LoadFile -o ar/load-response.txt
-            echo "LOADFILE_EXIT=$?" > ar/loadfile.done
+            set +e
+            HTTP_CODE=$(curl -sS -m 3600 -X POST --data-urlencode "Path=$SRC" \
+              -w '%{http_code}' http://127.0.0.1:18089/LoadFile -o ar/load-response.txt)
+            CURL_EXIT=$?
+            printf 'CURL_EXIT=%s HTTP_CODE=%s\n' "$CURL_EXIT" "${HTTP_CODE:-000}" > ar/loadfile.done
           ) &
+          LOAD_PID=$!
           echo "APK dikirim ke AssetRipper; menunggu pemrosesan..."
           READY=0
           for i in $(seq 1 360); do
             if grep -q "Finished processing assets" ar/ar-web.log 2>/dev/null; then READY=1; break; fi
+
             if [ -f ar/loadfile.done ]; then
-              echo "LoadFile request selesai: $(cat ar/loadfile.done)"
+              echo "LoadFile selesai: $(cat ar/loadfile.done)"
               cat ar/load-response.txt 2>/dev/null | head -c 2000 || true
               echo ""
+              if ! grep -qE '^CURL_EXIT=0 HTTP_CODE=2[0-9][0-9]
+
+      - name: Package and publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          BASE="${GAME_FILE%.*}"
+          ARCHIVE="$BASE-unity-project.tar.gz"
+          tar -czf "$ARCHIVE" unity_out ar/ar-web.log
+          ls -lh "$ARCHIVE"
+          cd main
+          if ! gh release view "$RESULT_TAG" >/dev/null 2>&1; then
+            gh release create "$RESULT_TAG" --title "Unity recovery - $BASE" --notes "Project hasil ekstraksi AssetRipper. Validasi engine Unity dan struktur export telah dilewati."
+          fi
+          gh release upload "$RESULT_TAG" "../$ARCHIVE" --clobber
+          echo "RELEASE_OK https://github.com/${{ github.repository }}/releases/tag/$RESULT_TAG"
+ ar/loadfile.done; then
+                echo "::error::Request LoadFile gagal (curl/HTTP). Log AssetRipper:"
+                tail -n 120 ar/ar-web.log || true
+                exit 1
+              fi
+              if grep -Eiq 'Unhandled exception|System\.[A-Za-z]+Exception|InvalidOperationException|Failed to load|error while loading|fatal error' ar/ar-web.log; then
+                echo "::error::AssetRipper melaporkan exception saat LoadFile:"
+                tail -n 160 ar/ar-web.log || true
+                exit 1
+              fi
+              echo "::error::LoadFile sudah mengembalikan HTTP sukses, tetapi penanda selesai tidak ditemukan. Menghentikan lebih awal agar tidak menunggu sampai timeout."
+              tail -n 160 ar/ar-web.log || true
+              exit 1
             fi
-            if ! pgrep -f 'AssetRipper.GUI.Free' > /dev/null 2>&1; then
-              cat ar/ar-web.log || true
+
+            if ! kill -0 "$LOAD_PID" 2>/dev/null; then
+              echo "::error::Proses request LoadFile berhenti tanpa membuat status selesai."
+              tail -n 160 ar/ar-web.log || true
+              exit 1
+            fi
+            if ! pgrep -f '[A]ssetRipper.GUI.Free' > /dev/null 2>&1; then
               echo "::error::AssetRipper berhenti saat memproses APK"
+              tail -n 160 ar/ar-web.log || true
               exit 1
             fi
             if [ $((i % 3)) -eq 0 ]; then
@@ -186,11 +224,13 @@ jobs:
             fi
             sleep 10
           done
+
           if [ "$READY" -ne 1 ]; then
-            cat ar/ar-web.log || true
             echo "::error::Timeout saat memproses asset Unity"
+            tail -n 160 ar/ar-web.log || true
             exit 1
           fi
+          wait "$LOAD_PID" || true
           mkdir -p unity_out
           curl -fsS -m 3600 -X POST --data-urlencode "Path=$GITHUB_WORKSPACE/unity_out" http://127.0.0.1:18089/Export/UnityProject -o /dev/null
           test -d unity_out
