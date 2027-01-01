@@ -22,6 +22,11 @@ on:
         default: "unity-recover"
         required: false
         type: string
+      asset_ripper_url:
+        description: "URL arsip AssetRipper (default: build patched Cpp2IL v112)"
+        default: "https://github.com/hazn75206-sketch/recovery-console/releases/download/assetripper-patched/AssetRipper_patched_linux_x64.tar.xz"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -98,10 +103,12 @@ jobs:
 
       - name: Start AssetRipper
         shell: bash
+        env:
+          ASSET_RIPPER_URL: ${{ inputs.asset_ripper_url || 'https://github.com/hazn75206-sketch/recovery-console/releases/download/assetripper-patched/AssetRipper_patched_linux_x64.tar.xz' }}
         run: |
           set -euo pipefail
           mkdir -p ar
-          curl -fL --retry 3 --max-time 600 https://github.com/AssetRipper/AssetRipper/releases/download/2.1.0/AssetRipper_linux_x64.tar.xz -o ar/ar.tar.xz
+          curl -fL --retry 3 --max-time 600 "$ASSET_RIPPER_URL" -o ar/ar.tar.xz
           tar -xf ar/ar.tar.xz -C ar
           chmod +x ar/AssetRipper.GUI.Free
           cd ar
@@ -124,8 +131,9 @@ jobs:
           # Configure before loading the APK; AssetRipper locks settings after import.
           curl -fsS -X POST \
             --data-urlencode "BundledAssetsExportMode=GroupByBundleName" \
-            --data-urlencode "ScriptContentLevel=Level2" \
+            --data-urlencode "ScriptContentLevel=Level3" \
             --data-urlencode "ScriptExportMode=Hybrid" \
+            --data-urlencode "ShaderExportMode=Decompile" \
             --data-urlencode "SpriteExportMode=Yaml" \
             --data-urlencode "ExportUnreadableAssets=on" \
             --data-urlencode "ScriptTypesFullyQualified=on" \
@@ -140,8 +148,9 @@ jobs:
           html = Path("ar/settings-verified.html").read_text(errors="replace")
           checks = {
               "BundledAssetsExportMode": r'<option value="GroupByBundleName"[^>]*selected',
-              "ScriptContentLevel": r'<option value="Level2"[^>]*selected',
+              "ScriptContentLevel": r'<option value="Level3"[^>]*selected',
               "ScriptExportMode": r'<option value="Hybrid"[^>]*selected',
+              "ShaderExportMode": r'<option value="Decompile"[^>]*selected',
               "SpriteExportMode": r'<option value="Yaml"[^>]*selected',
               "ExportUnreadableAssets": r'<input[^>]*name="ExportUnreadableAssets"[^>]*checked',
           }

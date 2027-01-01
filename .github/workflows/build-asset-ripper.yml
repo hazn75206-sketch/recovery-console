@@ -1,0 +1,66 @@
+name: Build Patched AssetRipper (Cpp2IL v112)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    name: Build patched AssetRipper 2.1.0
+    steps:
+      - name: Checkout AssetRipper 2.1.0
+        uses: actions/checkout@v4
+        with:
+          repository: AssetRipper/AssetRipper
+          ref: 2.1.0
+          path: ar-src
+
+      - name: Patch Cpp2IL.Core to 1.0.11
+        shell: bash
+        run: |
+          set -euo pipefail
+          f=ar-src/Source/AssetRipper.Import/AssetRipper.Import.csproj
+          sed -i 's#Include="AssetRipper.Cpp2IL.Core" Version="1.0.9"#Include="AssetRipper.Cpp2IL.Core" Version="1.0.11"#' "$f"
+          grep -n "Cpp2IL" "$f"
+
+      - name: Setup .NET 11
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Publish (self-contained, non-AOT)
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet publish ar-src/Source/AssetRipper.GUI.Free/AssetRipper.GUI.Free.csproj \
+            -c Release -r linux-x64 --self-contained true \
+            -p:PublishAot=false -p:PublishSingleFile=false -p:PublishTrimmed=false \
+            -o publish
+          ls -la publish | head -20
+
+      - name: Package archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          date -u > publish/compile_time.txt
+          tar -cJf AssetRipper_patched_linux_x64.tar.xz -C publish .
+          ls -lh AssetRipper_patched_linux_x64.tar.xz
+          sha256sum AssetRipper_patched_linux_x64.tar.xz
+
+      - name: Publish to release assetripper-patched
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG=assetripper-patched
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "AssetRipper patched (Cpp2IL metadata v112)" \
+              --notes "AssetRipper 2.1.0 dengan AssetRipper.Cpp2IL.Core 1.0.11 (mendukung IL2CPP metadata 23-112)."
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" AssetRipper_patched_linux_x64.tar.xz --clobber
+          echo "PATCHED_ASSETRIPPER_OK"
