@@ -26,6 +26,17 @@ jobs:
           f=ar-src/Source/AssetRipper.Import/AssetRipper.Import.csproj
           sed -i 's#Include="AssetRipper.Cpp2IL.Core" Version="1.0.9"#Include="AssetRipper.Cpp2IL.Core" Version="1.0.11"#' "$f"
           grep -n "Cpp2IL" "$f"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("ar-src/Source/AssetRipper.Import/Structure/Assembly/Managers/IL2CppManager.cs")
+          s = p.read_text()
+          old = "\t\tbool useNewArm64 = false;\n\t\tif (useNewArm64)\n\t\t{\n\t\t\tInstructionSetRegistry.RegisterInstructionSet<NewArmV8InstructionSet>(DefaultInstructionSets.ARM_V8);\n\t\t}\n\t\telse\n\t\t{\n\t\t\tInstructionSetRegistry.RegisterInstructionSet<Arm64InstructionSet>(DefaultInstructionSets.ARM_V8);\n\t\t}"
+          new = "\t\tInstructionSetRegistry.RegisterInstructionSet<NewArmV8InstructionSet>(DefaultInstructionSets.ARM_V8);"
+          assert old in s
+          s = s.replace(old, new)
+          p.write_text(s)
+          print("Patched IL2CppManager ARM64 instruction set")
+          PY
 
       - name: Setup .NET 11
         uses: actions/setup-dotnet@v6
