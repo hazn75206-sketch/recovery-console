@@ -51,7 +51,7 @@ jobs:
             -c Release -r linux-x64 --self-contained true \
             -p:PublishAot=false -p:PublishSingleFile=false -p:PublishTrimmed=false \
             -o publish
-          ls -la publish | head -20
+          ls -la publish
 
       - name: Package archive
         shell: bash
