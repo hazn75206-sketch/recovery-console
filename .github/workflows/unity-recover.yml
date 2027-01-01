@@ -161,17 +161,30 @@ jobs:
         run: |
           set -euo pipefail
           SRC="$GITHUB_WORKSPACE/$GAME_FILE"
-          curl -fsS -m 1800 -X POST --data-urlencode "Path=$SRC" http://127.0.0.1:18089/LoadFile -o /dev/null
+          rm -f ar/loadfile.done ar/load-response.txt
+          (
+            curl -sS -m 3600 -X POST --data-urlencode "Path=$SRC" http://127.0.0.1:18089/LoadFile -o ar/load-response.txt
+            echo "LOADFILE_EXIT=$?" > ar/loadfile.done
+          ) &
           echo "APK dikirim ke AssetRipper; menunggu pemrosesan..."
           READY=0
-          for i in $(seq 1 120); do
-            if grep -q "Finished processing assets" ar/ar-web.log; then READY=1; break; fi
-            if ! kill -0 "$(pgrep -f 'AssetRipper.GUI.Free' | head -n1)" 2>/dev/null; then
+          for i in $(seq 1 360); do
+            if grep -q "Finished processing assets" ar/ar-web.log 2>/dev/null; then READY=1; break; fi
+            if [ -f ar/loadfile.done ]; then
+              echo "LoadFile request selesai: $(cat ar/loadfile.done)"
+              cat ar/load-response.txt 2>/dev/null | head -c 2000 || true
+              echo ""
+            fi
+            if ! pgrep -f 'AssetRipper.GUI.Free' > /dev/null 2>&1; then
               cat ar/ar-web.log || true
               echo "::error::AssetRipper berhenti saat memproses APK"
               exit 1
             fi
-            sleep 30
+            if [ $((i % 3)) -eq 0 ]; then
+              echo "--- menit $((i * 10 / 60)) ---"
+              tail -n 15 ar/ar-web.log 2>/dev/null || true
+            fi
+            sleep 10
           done
           if [ "$READY" -ne 1 ]; then
             cat ar/ar-web.log || true
