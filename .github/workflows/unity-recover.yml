@@ -101,7 +101,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ar
-          curl -fL --retry 3 --max-time 600 https://github.com/AssetRipper/AssetRipper/releases/download/2.0.0/AssetRipper_linux_x64.tar.xz -o ar/ar.tar.xz
+          curl -fL --retry 3 --max-time 600 https://github.com/AssetRipper/AssetRipper/releases/download/2.1.0/AssetRipper_linux_x64.tar.xz -o ar/ar.tar.xz
           tar -xf ar/ar.tar.xz -C ar
           chmod +x ar/AssetRipper.GUI.Free
           cd ar
