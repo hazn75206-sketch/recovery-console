@@ -36,6 +36,14 @@ jobs:
           s = s.replace(old, new)
           p.write_text(s)
           print("Patched IL2CppManager ARM64 instruction set")
+          p = Path("ar-src/Source/AssetRipper.Import/Structure/Assembly/Managers/IL2CppManager.cs")
+          s = p.read_text()
+          old = "public static AsmResolverDllOutputFormat? RecoveryOutputFormat { get; set; }"
+          new = "public static AsmResolverDllOutputFormat? RecoveryOutputFormat { get; set; } = new AsmResolverDllOutputFormatIlRecovery();"
+          assert old in s
+          s = s.replace(old, new)
+          p.write_text(s)
+          print("Enabled Cpp2IL IL Recovery output format")
           PY
 
       - name: Setup .NET 11
